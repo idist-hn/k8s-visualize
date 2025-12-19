@@ -664,5 +664,64 @@ func formatBinaryData(data map[string][]byte) map[string]string {
 	return result
 }
 
+// GetEvents returns cluster events
+func (k *K8sClient) GetEvents(ctx context.Context, limit int) ([]map[string]interface{}, error) {
+	eventList, err := k.clientset.CoreV1().Events("").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+
+	// Sort events by last timestamp (newest first)
+	events := eventList.Items
+	for i := 0; i < len(events)-1; i++ {
+		for j := i + 1; j < len(events); j++ {
+			timeI := events[i].LastTimestamp.Time
+			timeJ := events[j].LastTimestamp.Time
+			if timeI.IsZero() {
+				timeI = events[i].EventTime.Time
+			}
+			if timeJ.IsZero() {
+				timeJ = events[j].EventTime.Time
+			}
+			if timeJ.After(timeI) {
+				events[i], events[j] = events[j], events[i]
+			}
+		}
+	}
+
+	// Limit results
+	if limit > 0 && len(events) > limit {
+		events = events[:limit]
+	}
+
+	result := make([]map[string]interface{}, len(events))
+	for i, event := range events {
+		lastTime := event.LastTimestamp.Time
+		if lastTime.IsZero() {
+			lastTime = event.EventTime.Time
+		}
+		if lastTime.IsZero() {
+			lastTime = event.CreationTimestamp.Time
+		}
+
+		result[i] = map[string]interface{}{
+			"name":      event.Name,
+			"namespace": event.Namespace,
+			"type":      event.Type,
+			"reason":    event.Reason,
+			"message":   event.Message,
+			"count":     event.Count,
+			"lastTime":  lastTime,
+			"object": map[string]string{
+				"kind": event.InvolvedObject.Kind,
+				"name": event.InvolvedObject.Name,
+			},
+			"source": event.Source.Component,
+		}
+	}
+
+	return result, nil
+}
+
 // Helper function - used in imports
 var _ = strings.Contains

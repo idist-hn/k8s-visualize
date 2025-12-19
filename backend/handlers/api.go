@@ -132,3 +132,14 @@ func (h *APIHandler) GetResourceDetail(c *gin.Context) {
 
 	c.JSON(http.StatusOK, detail)
 }
+
+// GetEvents returns cluster events
+func (h *APIHandler) GetEvents(c *gin.Context) {
+	limit := 100 // Default limit
+	events, err := h.k8sClient.GetEvents(c.Request.Context(), limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, events)
+}

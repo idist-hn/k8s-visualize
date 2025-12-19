@@ -57,6 +57,7 @@ func main() {
 		api.GET("/topology", apiHandler.GetTopology)
 		api.GET("/ws", apiHandler.WebSocketHandler)
 		api.GET("/resource/:type", apiHandler.GetResourceDetail)
+		api.GET("/events", apiHandler.GetEvents)
 	}
 
 	log.Printf("Starting server on port %s...", *port)

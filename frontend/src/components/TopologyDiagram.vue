@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { VueFlow, useVueFlow } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
@@ -24,6 +24,52 @@ const { fitView } = useVueFlow()
 
 const nodes = ref([])
 const edges = ref([])
+
+// Events panel
+const events = ref([])
+const eventsLoading = ref(false)
+const showEventsPanel = ref(true)
+
+// Fetch events
+const fetchEvents = async () => {
+  eventsLoading.value = true
+  try {
+    const response = await fetch('http://localhost:8080/api/events')
+    if (response.ok) {
+      events.value = await response.json()
+    }
+  } catch (err) {
+    console.error('Failed to fetch events:', err)
+  } finally {
+    eventsLoading.value = false
+  }
+}
+
+// Format time ago
+const formatTimeAgo = (timestamp) => {
+  if (!timestamp) return '-'
+  const now = new Date()
+  const time = new Date(timestamp)
+  const diff = Math.floor((now - time) / 1000)
+
+  if (diff < 60) return `${diff}s ago`
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`
+  return `${Math.floor(diff / 86400)}d ago`
+}
+
+// Get event type class
+const getEventTypeClass = (type) => {
+  if (type === 'Warning') return 'event-warning'
+  if (type === 'Normal') return 'event-normal'
+  return 'event-unknown'
+}
+
+// Fetch events on mount and periodically
+onMounted(() => {
+  fetchEvents()
+  setInterval(fetchEvents, 30000) // Refresh every 30s
+})
 
 // Selected node for detail panel
 const selectedNode = ref(null)
@@ -313,8 +359,66 @@ const stats = computed(() => {
 
     <!-- Main Content -->
     <div class="main-wrapper">
+      <!-- Events Toggle Button (when collapsed) -->
+      <button
+        v-if="!showEventsPanel"
+        class="events-toggle-floating"
+        @click="showEventsPanel = true"
+        title="Show Events"
+      >
+        <span class="events-toggle-icon">📋</span>
+        <span class="events-toggle-badge">{{ events.length }}</span>
+      </button>
+
+      <!-- Events Panel - Left Side -->
+      <div v-if="showEventsPanel" class="events-panel">
+        <div class="events-header">
+          <h3 class="events-title">
+            <span class="events-icon">📋</span>
+            <span>Events</span>
+            <span class="events-count">{{ events.length }}</span>
+          </h3>
+          <button class="toggle-btn" @click="showEventsPanel = false" title="Hide Events">
+            ✕
+          </button>
+        </div>
+        <div class="events-content">
+          <div v-if="eventsLoading && events.length === 0" class="events-loading">
+            <div class="spinner-small"></div>
+            <span>Loading events...</span>
+          </div>
+          <div v-else-if="events.length === 0" class="events-empty">
+            No events found
+          </div>
+          <div v-else class="events-list">
+            <div
+              v-for="event in events"
+              :key="event.name"
+              class="event-item"
+              :class="getEventTypeClass(event.type)"
+            >
+              <div class="event-header">
+                <span class="event-type-badge" :class="getEventTypeClass(event.type)">
+                  {{ event.type }}
+                </span>
+                <span class="event-time">{{ formatTimeAgo(event.lastTime) }}</span>
+              </div>
+              <div class="event-reason">{{ event.reason }}</div>
+              <div class="event-object">
+                <span class="event-object-kind">{{ event.object?.kind }}</span>
+                <span class="event-object-name">{{ event.object?.name }}</span>
+              </div>
+              <div class="event-message">{{ event.message }}</div>
+              <div v-if="event.count > 1" class="event-count">
+                × {{ event.count }} times
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Diagram Area -->
-      <div class="diagram-area" :class="{ 'with-detail': selectedNode }">
+      <div class="diagram-area" :class="{ 'with-detail': selectedNode, 'with-events': showEventsPanel }">
         <!-- Loading State -->
         <div v-if="loading" class="overlay">
           <div class="loading-container">
@@ -605,7 +709,197 @@ const stats = computed(() => {
   color: #374151;
 }
 
-.main-content { flex: 1; position: relative; }
+/* Main Wrapper - Flexbox layout for diagram and detail panel */
+.main-wrapper {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+}
+
+/* Events Toggle Floating Button */
+.events-toggle-floating {
+  position: absolute;
+  left: 12px;
+  top: 70px;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: white;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+  transition: all 0.2s ease;
+}
+.events-toggle-floating:hover {
+  background: #f3f4f6;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+}
+.events-toggle-icon {
+  font-size: 18px;
+}
+.events-toggle-badge {
+  background: #3b82f6;
+  color: white;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+
+/* Events Panel - Left Side */
+.events-panel {
+  width: 320px;
+  min-width: 320px;
+  background: white;
+  border-right: 1px solid #e5e7eb;
+  display: flex;
+  flex-direction: column;
+}
+.events-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid #e5e7eb;
+  background: #f9fafb;
+}
+.events-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #374151;
+  margin: 0;
+}
+.events-icon {
+  font-size: 16px;
+}
+.events-count {
+  background: #3b82f6;
+  color: white;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+.toggle-btn {
+  background: none;
+  border: none;
+  font-size: 16px;
+  color: #9ca3af;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+.toggle-btn:hover {
+  background: #fee2e2;
+  color: #ef4444;
+}
+.events-content {
+  flex: 1;
+  overflow-y: auto;
+}
+.events-loading, .events-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  color: #6b7280;
+  font-size: 13px;
+}
+.events-list {
+  padding: 8px;
+}
+.event-item {
+  padding: 12px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  background: #f9fafb;
+  border-left: 3px solid #9ca3af;
+}
+.event-item.event-warning {
+  border-left-color: #f59e0b;
+  background: #fffbeb;
+}
+.event-item.event-normal {
+  border-left-color: #22c55e;
+  background: #f0fdf4;
+}
+.event-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.event-type-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  text-transform: uppercase;
+}
+.event-type-badge.event-warning {
+  background: #fef3c7;
+  color: #b45309;
+}
+.event-type-badge.event-normal {
+  background: #dcfce7;
+  color: #15803d;
+}
+.event-time {
+  font-size: 11px;
+  color: #9ca3af;
+}
+.event-reason {
+  font-size: 12px;
+  font-weight: 600;
+  color: #374151;
+  margin-bottom: 4px;
+}
+.event-object {
+  font-size: 11px;
+  color: #6b7280;
+  margin-bottom: 6px;
+}
+.event-object-kind {
+  background: #e5e7eb;
+  padding: 1px 6px;
+  border-radius: 3px;
+  margin-right: 6px;
+}
+.event-object-name {
+  font-family: monospace;
+}
+.event-message {
+  font-size: 11px;
+  color: #4b5563;
+  line-height: 1.4;
+  word-break: break-word;
+}
+.event-count {
+  font-size: 10px;
+  color: #9ca3af;
+  margin-top: 6px;
+  font-style: italic;
+}
+
+/* Diagram Area */
+.diagram-area {
+  flex: 1;
+  position: relative;
+  transition: flex 0.3s ease;
+}
+.diagram-area.with-detail {
+  flex: 1;
+}
+.diagram-area.with-events {
+  /* Diagram shrinks when events panel is shown */
+}
+
 .overlay {
   position: absolute;
   inset: 0;
@@ -624,42 +918,50 @@ const stats = computed(() => {
   border-radius: 50%;
   animation: spin 1s linear infinite;
 }
+.spinner-small {
+  width: 20px;
+  height: 20px;
+  border: 3px solid #2563eb;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
 @keyframes spin { to { transform: rotate(360deg); } }
 .loading-text { color: #4b5563; }
 .error-container { text-align: center; }
 .error-title { color: #ef4444; font-size: 18px; margin-bottom: 8px; }
 .error-message { color: #4b5563; }
 .error-hint { font-size: 14px; color: #6b7280; margin-top: 8px; }
-.flow-diagram { background: #f9fafb; }
+.flow-diagram {
+  width: 100%;
+  height: 100%;
+  background: #f9fafb;
+}
 
-/* Detail Panel */
+/* Detail Panel - Side Panel */
 .detail-panel {
-  position: absolute;
-  top: 16px;
-  right: 16px;
-  width: 360px;
-  max-height: calc(100% - 32px);
+  width: 420px;
+  min-width: 420px;
   background: white;
-  border-radius: 12px;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.15);
-  z-index: 100;
-  overflow: hidden;
+  border-left: 1px solid #e5e7eb;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 .detail-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
+  padding: 16px 20px;
   border-bottom: 1px solid #e5e7eb;
   background: #f9fafb;
+  flex-shrink: 0;
 }
 .detail-type {
   color: white;
   font-size: 11px;
   font-weight: 600;
-  padding: 4px 10px;
+  padding: 4px 12px;
   border-radius: 12px;
   text-transform: uppercase;
   letter-spacing: 0.5px;
@@ -667,7 +969,7 @@ const stats = computed(() => {
 .close-btn {
   background: none;
   border: none;
-  font-size: 18px;
+  font-size: 20px;
   color: #9ca3af;
   cursor: pointer;
   padding: 4px 8px;
@@ -679,17 +981,32 @@ const stats = computed(() => {
   color: #4b5563;
 }
 .detail-name {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
   color: #1f2937;
-  padding: 16px;
+  padding: 16px 20px;
   border-bottom: 1px solid #e5e7eb;
   word-break: break-all;
+  flex-shrink: 0;
 }
 .detail-content {
   flex: 1;
   overflow-y: auto;
+  padding: 16px 20px;
+}
+.detail-loading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 20px;
+  color: #6b7280;
+}
+.detail-error {
   padding: 16px;
+  background: #fef2f2;
+  color: #dc2626;
+  border-radius: 8px;
+  font-size: 13px;
 }
 .detail-row {
   display: flex;
@@ -723,28 +1040,102 @@ const stats = computed(() => {
   padding-top: 16px;
   border-top: 1px solid #e5e7eb;
 }
+.detail-section:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
 .section-title {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
-  color: #6b7280;
+  color: #9ca3af;
   text-transform: uppercase;
   letter-spacing: 0.5px;
-  margin-bottom: 8px;
+  margin-bottom: 12px;
 }
 .label-item {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  font-size: 12px;
-  margin-bottom: 4px;
+  font-size: 11px;
+  margin-bottom: 6px;
+  align-items: center;
 }
 .label-key {
-  background: #e5e7eb;
-  padding: 2px 6px;
+  background: #dbeafe;
+  padding: 3px 8px;
   border-radius: 4px;
-  color: #4b5563;
+  color: #1e40af;
+  font-family: monospace;
+  word-break: break-all;
 }
 .label-val {
-  color: #1f2937;
+  color: #374151;
+  word-break: break-all;
+}
+.annotation-item {
+  margin-bottom: 12px;
+  font-size: 11px;
+}
+.annotation-key {
+  color: #6b7280;
+  font-family: monospace;
+  margin-bottom: 4px;
+  word-break: break-all;
+}
+.annotation-val {
+  color: #374151;
+  background: #f9fafb;
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-family: monospace;
+  word-break: break-all;
+  white-space: pre-wrap;
+}
+.spec-data, .status-data {
+  background: #1e293b;
+  color: #e2e8f0;
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-family: monospace;
+  overflow-x: auto;
+  max-height: 300px;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.data-item {
+  margin-bottom: 12px;
+}
+.data-key {
+  font-size: 12px;
+  font-weight: 600;
+  color: #374151;
+  margin-bottom: 4px;
+}
+.data-val {
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-family: monospace;
+  overflow-x: auto;
+  max-height: 200px;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.secret-key {
+  display: inline-block;
+  background: #fce7f3;
+  color: #9d174d;
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-family: monospace;
+  margin: 0 8px 8px 0;
 }
 .host-item {
   background: #e9d5ff;
@@ -754,17 +1145,6 @@ const stats = computed(() => {
   font-size: 12px;
   color: #6b21a8;
   margin-bottom: 4px;
-}
-.raw-data {
-  background: #1f2937;
-  color: #d1d5db;
-  padding: 12px;
-  border-radius: 8px;
-  font-size: 11px;
-  font-family: monospace;
-  overflow-x: auto;
-  max-height: 200px;
-  margin: 0;
 }
 </style>
 
