@@ -17,10 +17,10 @@ import PVCNode from './nodes/PVCNode.vue'
 import PVNode from './nodes/PVNode.vue'
 
 import { useK8sTopology } from '../composables/useK8sTopology'
-import { convertToFlowData } from '../utils/topologyConverter'
+import { convertToFlowData, NODE_DIMENSIONS } from '../utils/topologyConverter'
 
 const { topology, loading, error, connected } = useK8sTopology()
-const { fitView } = useVueFlow()
+const { fitView, getNodes } = useVueFlow()
 
 const nodes = ref([])
 const edges = ref([])
@@ -218,6 +218,90 @@ const showFilterPanel = ref(false)
 
 // Track if initial load done
 const initialLoadDone = ref(false)
+
+// ============ Node Overlap Prevention ============
+// Get node dimensions based on type
+const getNodeDimensions = (type) => {
+  return NODE_DIMENSIONS[type] || { width: 140, height: 60 }
+}
+
+// Check if two rectangles overlap
+const rectsOverlap = (rect1, rect2, padding = 10) => {
+  return !(
+    rect1.x + rect1.width + padding < rect2.x ||
+    rect2.x + rect2.width + padding < rect1.x ||
+    rect1.y + rect1.height + padding < rect2.y ||
+    rect2.y + rect2.height + padding < rect1.y
+  )
+}
+
+// Handle node drag end - prevent overlap
+const onNodeDragStop = ({ node }) => {
+  const allNodes = getNodes.value
+  const dims = getNodeDimensions(node.type)
+  const nodeRect = {
+    x: node.position.x,
+    y: node.position.y,
+    width: dims.width,
+    height: dims.height
+  }
+
+  // Find overlapping nodes (excluding the dragged node and parent nodes)
+  const overlappingNodes = allNodes.filter(n => {
+    if (n.id === node.id) return false
+    if (n.id === node.parentNode) return false // Skip parent
+    if (n.type === 'namespace' && node.parentNode === n.id) return false // Skip if inside this namespace
+
+    const nDims = getNodeDimensions(n.type)
+    const nRect = {
+      x: n.position.x,
+      y: n.position.y,
+      width: nDims.width,
+      height: nDims.height
+    }
+    return rectsOverlap(nodeRect, nRect)
+  })
+
+  // If overlapping, push the node away
+  if (overlappingNodes.length > 0) {
+    let newX = node.position.x
+    let newY = node.position.y
+
+    // Find a non-overlapping position
+    let attempts = 0
+    const maxAttempts = 20
+    const step = 20
+
+    while (attempts < maxAttempts) {
+      const testRect = { x: newX, y: newY, width: dims.width, height: dims.height }
+      const stillOverlapping = allNodes.some(n => {
+        if (n.id === node.id) return false
+        if (n.id === node.parentNode) return false
+        if (n.type === 'namespace' && node.parentNode === n.id) return false
+
+        const nDims = getNodeDimensions(n.type)
+        const nRect = { x: n.position.x, y: n.position.y, width: nDims.width, height: nDims.height }
+        return rectsOverlap(testRect, nRect)
+      })
+
+      if (!stillOverlapping) break
+
+      // Try moving in different directions
+      if (attempts % 4 === 0) newX += step
+      else if (attempts % 4 === 1) newX -= step
+      else if (attempts % 4 === 2) newY += step
+      else newY -= step
+
+      attempts++
+    }
+
+    // Update node position
+    const nodeIdx = nodes.value.findIndex(n => n.id === node.id)
+    if (nodeIdx !== -1) {
+      nodes.value[nodeIdx].position = { x: newX, y: newY }
+    }
+  }
+}
 
 // Store all nodes/edges from topology
 const allNodes = ref([])
@@ -447,6 +531,7 @@ const stats = computed(() => {
           fit-view-on-init
           class="flow-diagram"
           @node-click="onNodeClick"
+          @node-drag-stop="onNodeDragStop"
         >
           <Background />
           <Controls />

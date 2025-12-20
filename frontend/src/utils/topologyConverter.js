@@ -7,14 +7,39 @@ function selectorMatchesLabels(selector, labels) {
   return true
 }
 
-// Layout constants
-const LAYER_GAP = 95
-const ITEM_WIDTH = 160  // Node width (140px) + minimum gap (20px)
-const ITEM_GAP = 25     // Additional gap between items
-const NS_PADDING = 25
-const NS_HEADER_HEIGHT = 45
-const MAX_ITEMS_PER_ROW = 6  // Maximum items per row before wrapping
-const ROW_HEIGHT = 70       // Height of each row within a section
+// ============ Node Dimensions ============
+// Fixed dimensions for each node type (width x height in pixels)
+export const NODE_DIMENSIONS = {
+  cluster: { width: 200, height: 60 },
+  k8sNode: { width: 200, height: 120 },
+  namespace: { width: 400, height: 200 },  // Dynamic, calculated based on content
+  service: { width: 140, height: 70 },
+  ingress: { width: 140, height: 80 },
+  deployment: { width: 140, height: 55 },
+  configmap: { width: 130, height: 45 },
+  secret: { width: 130, height: 50 },
+  pvc: { width: 130, height: 65 },
+  pv: { width: 130, height: 80 }
+}
+
+// ============ Layout Constants ============
+const LAYER_GAP = 100                      // Vertical gap between layers
+const ITEM_GAP = 25                        // Horizontal gap between items
+const NS_PADDING = 25                      // Padding inside namespace
+const NS_HEADER_HEIGHT = 45                // Height of namespace header
+const MAX_ITEMS_PER_ROW = 6                // Maximum items per row before wrapping
+
+// Calculate row height based on node type
+const getRowHeight = (nodeType) => {
+  const dim = NODE_DIMENSIONS[nodeType]
+  return dim ? dim.height + 15 : 70  // Node height + 15px margin
+}
+
+// Get item width for layout (node width + gap)
+const getItemWidth = (nodeType) => {
+  const dim = NODE_DIMENSIONS[nodeType]
+  return dim ? dim.width + ITEM_GAP : 165
+}
 
 // Convert K8s topology data to Vue Flow nodes and edges
 export function convertToFlowData(topology) {
@@ -31,7 +56,13 @@ export function convertToFlowData(topology) {
 
   // Helper function to calculate rows needed
   const calcRows = (count) => Math.ceil(count / MAX_ITEMS_PER_ROW)
-  const calcRowHeight = (count) => calcRows(count) * ROW_HEIGHT
+
+  // Calculate row height for each node type
+  const svcRowHeight = getRowHeight('service')
+  const depRowHeight = getRowHeight('deployment')
+  const cmRowHeight = getRowHeight('configmap')
+  const secRowHeight = getRowHeight('secret')
+  const pvcRowHeight = getRowHeight('pvc')
 
   // Pre-calculate namespace dimensions
   const nsMetrics = userNamespaces.map(ns => {
@@ -49,16 +80,18 @@ export function convertToFlowData(topology) {
     const maxItemsRow3 = Math.min(Math.max(nsConfigMaps.length, nsSecrets.length), MAX_ITEMS_PER_ROW)
     const maxItemsRow4 = Math.min(nsPVCs.length, MAX_ITEMS_PER_ROW)
 
+    // Use max item width for namespace width calculation
+    const itemWidth = Math.max(getItemWidth('service'), getItemWidth('configmap'))
     const maxItems = Math.max(maxItemsRow1, maxItemsRow2, maxItemsRow3, maxItemsRow4, 1)
-    const width = Math.max(maxItems * (ITEM_WIDTH + ITEM_GAP) + NS_PADDING * 2, 400)
+    const width = Math.max(maxItems * itemWidth + NS_PADDING * 2, 400)
 
     // Calculate height based on layers (with row wrapping)
     let height = NS_HEADER_HEIGHT + NS_PADDING + 10
-    if (svcIngressCount > 0) height += calcRowHeight(svcIngressCount)
-    if (nsDeployments.length > 0) height += calcRowHeight(nsDeployments.length)
-    if (nsConfigMaps.length > 0) height += calcRowHeight(nsConfigMaps.length)
-    if (nsSecrets.length > 0) height += calcRowHeight(nsSecrets.length)
-    if (nsPVCs.length > 0) height += calcRowHeight(nsPVCs.length)
+    if (svcIngressCount > 0) height += calcRows(svcIngressCount) * svcRowHeight
+    if (nsDeployments.length > 0) height += calcRows(nsDeployments.length) * depRowHeight
+    if (nsConfigMaps.length > 0) height += calcRows(nsConfigMaps.length) * cmRowHeight
+    if (nsSecrets.length > 0) height += calcRows(nsSecrets.length) * secRowHeight
+    if (nsPVCs.length > 0) height += calcRows(nsPVCs.length) * pvcRowHeight
     height += NS_PADDING
 
     return { ns, width, height, nsServices, nsIngresses, nsDeployments, nsConfigMaps, nsSecrets, nsPVCs }
@@ -134,6 +167,7 @@ export function convertToFlowData(topology) {
 
     // ============ Services & Ingresses (inside namespace) ============
     if (nsServices.length > 0 || nsIngresses.length > 0) {
+      const svcItemWidth = getItemWidth('service')
       let itemX = innerX
       let itemCount = 0
       let rowY = innerY
@@ -142,7 +176,7 @@ export function convertToFlowData(topology) {
       nsServices.forEach((svc) => {
         if (itemCount > 0 && itemCount % MAX_ITEMS_PER_ROW === 0) {
           itemX = innerX
-          rowY += ROW_HEIGHT
+          rowY += svcRowHeight
         }
         const svcId = `svc-${ns.name}-${svc.name}`
         nodes.push({
@@ -161,7 +195,7 @@ export function convertToFlowData(topology) {
           }
         })
         serviceMap[`${ns.name}/${svc.name}`] = { id: svcId, selector: svc.selector, namespace: ns.name }
-        itemX += ITEM_WIDTH + ITEM_GAP
+        itemX += svcItemWidth
         itemCount++
       })
 
@@ -169,7 +203,7 @@ export function convertToFlowData(topology) {
       nsIngresses.forEach((ing) => {
         if (itemCount > 0 && itemCount % MAX_ITEMS_PER_ROW === 0) {
           itemX = innerX
-          rowY += ROW_HEIGHT
+          rowY += svcRowHeight
         }
         const ingId = `ing-${ns.name}-${ing.name}`
         nodes.push({
@@ -199,21 +233,22 @@ export function convertToFlowData(topology) {
             }
           })
         }
-        itemX += ITEM_WIDTH + ITEM_GAP
+        itemX += svcItemWidth
         itemCount++
       })
-      innerY = rowY + ROW_HEIGHT
+      innerY = rowY + svcRowHeight
     }
 
     // ============ Deployments ============
     if (nsDeployments.length > 0) {
+      const depItemWidth = getItemWidth('deployment')
       let itemX = innerX
       let itemCount = 0
       let rowY = innerY
       nsDeployments.forEach((dep) => {
         if (itemCount > 0 && itemCount % MAX_ITEMS_PER_ROW === 0) {
           itemX = innerX
-          rowY += ROW_HEIGHT
+          rowY += depRowHeight
         }
         const depId = `dep-${ns.name}-${dep.name}`
         nodes.push({
@@ -230,21 +265,22 @@ export function convertToFlowData(topology) {
             matchLabels: dep.matchLabels
           }
         })
-        itemX += ITEM_WIDTH + ITEM_GAP
+        itemX += depItemWidth
         itemCount++
       })
-      innerY = rowY + ROW_HEIGHT
+      innerY = rowY + depRowHeight
     }
 
     // ============ ConfigMaps ============
     if (nsConfigMaps.length > 0) {
+      const cmItemWidth = getItemWidth('configmap')
       let itemX = innerX
       let itemCount = 0
       let rowY = innerY
       nsConfigMaps.forEach((cm) => {
         if (itemCount > 0 && itemCount % MAX_ITEMS_PER_ROW === 0) {
           itemX = innerX
-          rowY += ROW_HEIGHT
+          rowY += cmRowHeight
         }
         const cmId = `cm-${ns.name}-${cm.name}`
         nodes.push({
@@ -255,21 +291,22 @@ export function convertToFlowData(topology) {
           expandParent: true,
           data: { label: cm.name, namespace: ns.name, dataCount: cm.dataCount }
         })
-        itemX += ITEM_WIDTH + ITEM_GAP
+        itemX += cmItemWidth
         itemCount++
       })
-      innerY = rowY + ROW_HEIGHT
+      innerY = rowY + cmRowHeight
     }
 
     // ============ Secrets ============
     if (nsSecrets.length > 0) {
+      const secItemWidth = getItemWidth('secret')
       let itemX = innerX
       let itemCount = 0
       let rowY = innerY
       nsSecrets.forEach((secret) => {
         if (itemCount > 0 && itemCount % MAX_ITEMS_PER_ROW === 0) {
           itemX = innerX
-          rowY += ROW_HEIGHT
+          rowY += secRowHeight
         }
         const secId = `sec-${ns.name}-${secret.name}`
         nodes.push({
@@ -280,21 +317,22 @@ export function convertToFlowData(topology) {
           expandParent: true,
           data: { label: secret.name, namespace: ns.name, secretType: secret.type, dataCount: secret.dataCount }
         })
-        itemX += ITEM_WIDTH + ITEM_GAP
+        itemX += secItemWidth
         itemCount++
       })
-      innerY = rowY + ROW_HEIGHT
+      innerY = rowY + secRowHeight
     }
 
     // ============ PVCs ============
     if (nsPVCs.length > 0) {
+      const pvcItemWidth = getItemWidth('pvc')
       let itemX = innerX
       let itemCount = 0
       let rowY = innerY
       nsPVCs.forEach((pvc) => {
         if (itemCount > 0 && itemCount % MAX_ITEMS_PER_ROW === 0) {
           itemX = innerX
-          rowY += ROW_HEIGHT
+          rowY += pvcRowHeight
         }
         const pvcId = `pvc-${ns.name}-${pvc.name}`
         nodes.push({
@@ -327,7 +365,7 @@ export function convertToFlowData(topology) {
             edgeSet.add(edgeId)
           }
         }
-        itemX += ITEM_WIDTH + ITEM_GAP
+        itemX += pvcItemWidth
         itemCount++
       })
     }
@@ -336,18 +374,19 @@ export function convertToFlowData(topology) {
   })
 
   // ============ PVs (cluster-wide, at bottom) ============
+  const pvItemWidth = getItemWidth('pv')
   const maxNsHeight = Math.max(...nsMetrics.map(m => m.height), 300)
   const pvY = namespaceStartY + maxNsHeight + 40
   const pvs = topology.pvs || []
 
   if (pvs.length > 0) {
-    const pvStartX = centerX - (pvs.length * (ITEM_WIDTH + ITEM_GAP)) / 2
+    const pvStartX = centerX - (pvs.length * pvItemWidth) / 2
     pvs.forEach((pv, pvIdx) => {
       const pvId = `pv-${pv.name}`
       nodes.push({
         id: pvId,
         type: 'pv',
-        position: { x: pvStartX + pvIdx * (ITEM_WIDTH + ITEM_GAP), y: pvY },
+        position: { x: pvStartX + pvIdx * pvItemWidth, y: pvY },
         data: {
           label: pv.name,
           capacity: pv.capacity,
